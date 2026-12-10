@@ -62,6 +62,24 @@ public sealed class SearchApplicationServiceTests
     }
 
     [Fact]
+    public async Task PathSearchStaysLocalEvenWithOnlineAiEnabled()
+    {
+        const string path = @"baver\onedrive\mas";
+        var expected = Result("rapor.pdf");
+        var service = new SearchApplicationService(
+            (query, _, _, _) => { Assert.Equal(path, query); return [expected]; },
+            (_, _, _, _) => throw new InvalidOperationException(),
+            (_, _, _) => throw new InvalidOperationException(),
+            _ => throw new InvalidOperationException());
+
+        var outcome = await service.SearchAsync(new SearchRequest(path, true, true));
+
+        Assert.Equal(SearchExecutionMode.Standard, outcome.Mode);
+        Assert.Same(expected, Assert.Single(outcome.Results));
+        Assert.Null(outcome.AutoOpenPath);
+    }
+
+    [Fact]
     public async Task OfflineNaturalLanguageSearchUsesStandardFallbackWithoutParsing()
     {
         var parserCalls = 0;

@@ -105,7 +105,7 @@ public sealed class SearchApplicationService : ISearchApplicationService
         ArgumentNullException.ThrowIfNull(request);
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (!request.NaturalLanguageMode)
+        if (!request.NaturalLanguageMode || PathSearchQuery.IsPath(request.Query))
         {
             return await StandardOutcomeAsync(request, SearchExecutionMode.Standard, null, cancellationToken)
                 .ConfigureAwait(false);
@@ -205,7 +205,9 @@ public sealed class SearchApplicationService : ISearchApplicationService
     private async Task<SearchOutcome> StandardOutcomeAsync(
         SearchRequest request, SearchExecutionMode mode, string? fallbackReason, CancellationToken cancellationToken)
     {
-        var ranking = request.View.Sort.IsRelevance ? _literalRanking?.Invoke() : null;
+        var ranking = request.View.Sort.IsRelevance && !PathSearchQuery.IsPath(request.Query)
+            ? _literalRanking?.Invoke()
+            : null;
         var results = await RunStandardSearchAsync(request, ranking, cancellationToken).ConfigureAwait(false);
         return new SearchOutcome(results, mode, fallbackReason != null, fallbackReason, null, null, null)
         {

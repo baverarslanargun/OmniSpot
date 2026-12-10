@@ -2108,7 +2108,7 @@
                                         
                                         <!-- File Info -->
                                         <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                            <TextBlock services:FileNameTrimming.FileName="{Binding Name}" services:FileNameTrimming.Highlight="{Binding HighlightQuery}"
+                                            <TextBlock services:FileNameTrimming.FileName="{Binding Name}" services:FileNameTrimming.Highlight="{Binding NameHighlightQuery}"
                                                        FontSize="14" 
                                                        FontWeight="SemiBold"
                                                        TextTrimming="CharacterEllipsis">
@@ -2120,7 +2120,10 @@
                                                     </Style>
                                                 </TextBlock.Style>
                                             </TextBlock>
-                                            <TextBlock Text="{Binding FullPath}" 
+                                            <TextBlock services:PathHighlightTrimming.Path="{Binding FullPath}"
+                                                       services:PathHighlightTrimming.Query="{Binding PathHighlightQuery}"
+                                                       AutomationProperties.Name="{Binding FullPath}"
+                                                       ToolTip="{Binding FullPath}"
                                                        FontSize="11" 
                                                        TextTrimming="CharacterEllipsis"
                                                        Margin="0,3,0,0">
@@ -2269,7 +2272,7 @@
                                                         </Border>
 
                                                         <!-- File Name -->
-                                                        <TextBlock x:Name="CardName" services:FileNameTrimming.FileName="{Binding Name}" services:FileNameTrimming.Highlight="{Binding HighlightQuery}"
+                                                        <TextBlock x:Name="CardName" services:FileNameTrimming.FileName="{Binding Name}" services:FileNameTrimming.Highlight="{Binding NameHighlightQuery}"
                                                                    FontSize="12"
                                                                    FontWeight="Medium"
                                                                    Foreground="#334155"
@@ -2279,20 +2282,28 @@
                                                                    MaxHeight="36"
                                                                    LineHeight="16"/>
                                                         <TextBlock x:Name="ResultLocation"
-                                                                   Text="{Binding Location}"
+                                                                   services:PathHighlightTrimming.Path="{Binding CardLocation}"
+                                                                   services:PathHighlightTrimming.Query="{Binding PathHighlightQuery}"
+                                                                   AutomationProperties.Name="{Binding CardLocation}"
                                                                    FontSize="11"
-                                                                   Foreground="#94A3B8"
                                                                    TextAlignment="Center"
                                                                    TextWrapping="Wrap"
-                                                                   TextTrimming="CharacterEllipsis"
                                                                    MaxHeight="28"
                                                                    LineHeight="14"
                                                                    Margin="0,2,0,0">
                                                             <TextBlock.Style>
                                                                 <Style TargetType="TextBlock">
+                                                                    <Setter Property="Foreground" Value="#52637C"/>
+                                                                    <Setter Property="TextTrimming" Value="None"/>
+                                                                    <Setter Property="LineStackingStrategy" Value="BlockLineHeight"/>
                                                                     <Style.Triggers>
-                                                                        <DataTrigger Binding="{Binding Location}" Value="{x:Null}">
+                                                                        <DataTrigger Binding="{Binding CardLocation}" Value="{x:Null}">
                                                                             <Setter Property="Visibility" Value="Collapsed"/>
+                                                                        </DataTrigger>
+                                                                        <DataTrigger Binding="{Binding PathHighlightQuery}" Value="{x:Null}">
+                                                                            <Setter Property="Foreground" Value="#94A3B8"/>
+                                                                            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+                                                                            <Setter Property="LineStackingStrategy" Value="MaxHeight"/>
                                                                         </DataTrigger>
                                                                     </Style.Triggers>
                                                                 </Style>

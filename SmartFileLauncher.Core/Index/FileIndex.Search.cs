@@ -1,6 +1,7 @@
 using System.Numerics;
 using SmartFileLauncher.Core.Filtering;
 using SmartFileLauncher.Core.Models;
+using SmartFileLauncher.Core.Search;
 
 namespace SmartFileLauncher.Core.Index;
 
@@ -23,6 +24,8 @@ public sealed partial class FileIndex
         ArgumentNullException.ThrowIfNull(view);
         ArgumentOutOfRangeException.ThrowIfNegative(offset);
         if (string.IsNullOrWhiteSpace(query) || limit <= 0) return [];
+        if (PathSearchQuery.IsPath(query))
+            return SearchPaths(query, offset, limit, view, scope, cancellationToken);
         var names = NameQuery.Create(query)!;
         var literal = names.LiteralText ?? query;
         var pattern = IndexNames.FoldQuery(literal);
@@ -48,6 +51,8 @@ public sealed partial class FileIndex
     {
         ArgumentNullException.ThrowIfNull(view);
         if (string.IsNullOrWhiteSpace(query)) return 0;
+        if (PathSearchQuery.IsPath(query))
+            return CountPaths(query, view, scope, cancellationToken);
         var names = NameQuery.Create(query)!;
         _lock.EnterReadLock();
         try
@@ -89,7 +94,8 @@ public sealed partial class FileIndex
             directory ? null : ModifiedOf(row), now);
     }
 
-    private List<uint> Collect(ulong[] matches, int limit, ResultView view, HashSet<uint>? scope, CancellationToken cancellationToken)
+    private List<uint> Collect(ulong[]? matches, int limit, ResultView view, HashSet<uint>? scope,
+        CancellationToken cancellationToken, PathRows? paths = null)
     {
         var selected = new List<uint>(Math.Min(limit, 1024));
         var filter = view.Filter;
@@ -100,7 +106,14 @@ public sealed partial class FileIndex
         bool Take(uint row)
         {
             if ((++visited & 4095) == 0) cancellationToken.ThrowIfCancellationRequested();
-            if (!Accepts(row, matches, filter, needsName, scope, now)) return false;
+            if (matches is not null)
+            {
+                if (!Accepts(row, matches, filter, needsName, scope, now)) return false;
+            }
+            else if (!paths!.Contains(row) || !AcceptsMatchedRow(row, filter, needsName, scope, now))
+            {
+                return false;
+            }
             selected.Add(row);
             return selected.Count == limit;
         }
@@ -130,7 +143,7 @@ public sealed partial class FileIndex
         }
 
         var sort = view.Sort;
-        var sparse = SparseOrder(matches, cancellationToken);
+        var sparse = matches is null ? paths!.Candidates : SparseOrder(matches, cancellationToken);
         var byName = sparse ?? _byName;
         switch (sort.Field)
         {

@@ -1,5 +1,6 @@
 using System.Text;
 using SmartFileLauncher.Core.Filtering;
+using SmartFileLauncher.Core.Search;
 
 namespace SmartFileLauncher.Core.Index;
 
@@ -12,6 +13,7 @@ public sealed partial class FileIndex
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(view);
+        if (PathSearchQuery.IsPath(query)) return null;
         if (NameQuery.Create(query) is not { HasOperators: false }) return null;
         var words = NameQuery.Words(query);
         if (words.Count == 0) return null;
