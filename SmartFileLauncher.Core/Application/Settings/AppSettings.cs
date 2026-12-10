@@ -9,6 +9,7 @@ public sealed class AppSettings
     public bool MinimizeToTrayOnClose { get; set; } = true;
     public bool NaturalLanguageModeEnabled { get; set; }
     public string AiReasoningEffort { get; set; } = "medium";
+    public bool SearchEvaluationLogEnabled { get; set; }
     public bool GridViewEnabled { get; set; }
     public bool AnimationsEnabled { get; set; } = true;
     public int SearchDebounceMs { get; set; } = 1200;
@@ -40,6 +41,7 @@ public sealed class AppSettings
         MinimizeToTrayOnClose = true;
         NaturalLanguageModeEnabled = false;
         AiReasoningEffort = "medium";
+        SearchEvaluationLogEnabled = false;
         GridViewEnabled = false;
         AnimationsEnabled = true;
         SearchDebounceMs = 1200;

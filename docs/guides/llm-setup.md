@@ -96,6 +96,12 @@ OmniSpot bu çağrı zincirinde indekslenmiş dosya adlarını, path'leri, içer
 
 Bu, provider'ın kendi retention/processing politikasını değerlendirme gereğini ortadan kaldırmaz; yalnız güncel uygulama payload sınırını tanımlar.
 
+### AI arama kaydı
+
+Ayarlardaki **AI anahtarları** bölümünde bulunan **AI arama kaydı** anahtarı varsayılan olarak kapalıdır. Açıldığında her AI aramasının sorgusu, saati ve saat dilimi, uygulama ve istem sürümü, sağlayıcıların ham yanıt metinleri ve ilk 20 sonucun yolu ile puanı `%LOCALAPPDATA%\OmniSpot\evaluation\searches.jsonl` dosyasına yazılır. Aramadan sonraki 15 dakika içinde açılan dosya da sonuçtaki sırasıyla aynı dosyaya eklenir. Sonuçlardan açılan klasörler kaydedilir; klasör içinde gezinilen diğer klasörler kaydedilmez.
+
+Kayıt yalnız bu bilgisayarda kalır, sağlayıcıya ek istek göndermez ve yenileme turlarını yazmaz. Dosya arama kalitesini aynı model yanıtlarıyla yeniden ölçmek içindir; kişisel yollar içerdiği için depoya veya başka bir yere kopyalamayın. Kaydı durdurmak için anahtarı kapatın; mevcut dosya otomatik silinmez.
+
 ## Sorun giderme
 
 ### Sürekli fallback kullanılıyor

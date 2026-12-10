@@ -40,6 +40,31 @@ public sealed class ThumbnailSettingsWindowTests
     });
 
     [Fact]
+    public Task EvaluationLogSwitchIsOffByDefaultAndSavesOnlyWhenConfirmed() => RunSta(() =>
+    {
+        var original = new AppSettings { IndexedFolders = [@"C:\Documents"] };
+        var store = new FakeSettings();
+        var window = new SettingsWindow(original, store, new FakeMaintenance());
+        try
+        {
+            var checkbox = (CheckBox)window.FindName("SearchEvaluationLogCheckbox");
+            Assert.False(checkbox.IsChecked);
+            checkbox.IsChecked = true;
+            window.Dispatcher.BeginInvoke(new Action(() =>
+                typeof(SettingsWindow).GetMethod("Save_Click", BindingFlags.NonPublic | BindingFlags.Instance)!
+                    .Invoke(window, new object[] { window, new RoutedEventArgs() })));
+            Assert.True(window.ShowDialog());
+            Assert.True(store.Saved!.SearchEvaluationLogEnabled);
+            Assert.False(original.SearchEvaluationLogEnabled);
+        }
+        finally { window.Close(); }
+
+        var reopened = new SettingsWindow(store.Saved!, new FakeSettings(), new FakeMaintenance());
+        try { Assert.True(((CheckBox)reopened.FindName("SearchEvaluationLogCheckbox")).IsChecked); }
+        finally { reopened.Close(); }
+    });
+
+    [Fact]
     public Task SaveDialogPersistsAndPublishesThumbnailPreferences() => RunSta(() =>
     {
         var original = new AppSettings();
