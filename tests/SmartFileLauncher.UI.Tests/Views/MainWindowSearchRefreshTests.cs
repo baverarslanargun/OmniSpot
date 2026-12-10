@@ -1,3 +1,4 @@
+using System.Collections.Specialized;
 using System.IO;
 using System.Reflection;
 using System.Windows.Controls;
@@ -355,8 +356,14 @@ public sealed partial class MainWindowSearchRefreshTests
         var stale = fixture.Model.SearchResults.ToHashSet();
         var dispatcher = Dispatcher.CurrentDispatcher;
         var staleYields = 0;
+        var staleCollectionChanges = 0;
         var rendering = false;
-        fixture.Model.SearchResults.CollectionChanged += (_, _) => rendering = true;
+        fixture.Model.SearchResults.CollectionChanged += (_, e) =>
+        {
+            rendering = true;
+            if (e.Action is NotifyCollectionChangedAction.Remove or NotifyCollectionChangedAction.Reset)
+                staleCollectionChanges++;
+        };
         void Posted(object? sender, DispatcherHookEventArgs e)
         {
             if (e.Operation.Priority == DispatcherPriority.ApplicationIdle && dispatcher.CheckAccess() &&
@@ -371,9 +378,38 @@ public sealed partial class MainWindowSearchRefreshTests
 
         Assert.Equal(100, fixture.Model.SearchResults.Count);
         Assert.DoesNotContain(fixture.Model.SearchResults, stale.Contains);
+        Assert.Equal(1, staleCollectionChanges);
         Assert.Equal(0, staleYields);
         Assert.Equal(0, scroll.VerticalOffset);
         Assert.NotNull(list.ItemContainerGenerator.ContainerFromIndex(0));
+    });
+
+    [Fact]
+    public Task TypingLetsInputRunWhileUnmovedResultsUpdateTheirHighlight() => RunSta(async () =>
+    {
+        using var fixture = new Fixture { StandardTotal = 100 };
+        fixture.Type("fatura", naturalLanguage: false);
+        await fixture.CurrentSearchCompletion.WaitAsync(TimeSpan.FromSeconds(5));
+        var results = fixture.Model.SearchResults.ToArray();
+        Assert.Equal(100, results.Length);
+
+        const string query = "fatur";
+        var dispatcher = Dispatcher.CurrentDispatcher;
+        DispatcherOperation<int>? pendingInput = null;
+        results[0].PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(SearchResultViewModel.HighlightQuery))
+                pendingInput = dispatcher.InvokeAsync(
+                    () => results.Count(item => item.HighlightQuery == query), DispatcherPriority.Input);
+        };
+
+        fixture.Type(query, naturalLanguage: false);
+        await fixture.CurrentSearchCompletion.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.NotNull(pendingInput);
+        Assert.InRange(await pendingInput.Task, 1, results.Length - 1);
+        Assert.Equal(results, fixture.Model.SearchResults);
+        Assert.All(results, item => Assert.Equal(query, item.HighlightQuery));
     });
 
     [Theory]

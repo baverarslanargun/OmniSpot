@@ -1934,8 +1934,13 @@ public partial class MainWindow : Window {
             var wanted = new HashSet<SearchResultViewModel>();
             foreach (var result in results)
                 if (existing.TryGetValue(result.FullPath, out var item)) wanted.Add(item);
-            for (var i = _searchResults.Count - 1; i >= 0; i--)
-                if (!wanted.Contains(_searchResults[i])) _searchResults.RemoveAt(i);
+            if (wanted.Count == 0) {
+                _searchResults.Clear();
+                existing.Clear();
+            } else {
+                for (var i = _searchResults.Count - 1; i >= 0; i--)
+                    if (!wanted.Contains(_searchResults[i])) _searchResults.RemoveAt(i);
+            }
         }
         if (startAtTop) ScrollSearchResultsToTop();
 
@@ -1964,9 +1969,11 @@ public partial class MainWindow : Window {
             cancellationToken.ThrowIfCancellationRequested();
             if (existing.Remove(result.FullPath, out var item)) {
                 item.Score = result.Score;
+                var highlightChanged = item.HighlightQuery != _resultHighlightQuery;
                 item.HighlightQuery = _resultHighlightQuery;
                 if (slot < _searchResults.Count && ReferenceEquals(_searchResults[slot], item)) {
                     slot++;
+                    if (highlightChanged) await YieldToInputIfNeededAsync();
                     continue;
                 }
                 var currentIndex = _searchResults.IndexOf(item);
