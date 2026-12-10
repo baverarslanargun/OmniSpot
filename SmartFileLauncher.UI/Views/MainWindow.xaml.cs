@@ -74,6 +74,7 @@ public partial class MainWindow : Window {
     private static readonly TimeSpan AiInputDelay = TimeSpan.FromMilliseconds(600);
     internal TimeProvider SearchTimeProvider { get; set; } = TimeProvider.System;
     private SearchOperation? _currentSearch;
+    private TaskCompletionSource? _searchTextFrame;
     private readonly DispatcherTimer _fileSearchIndicatorDelay = new(DispatcherPriority.Background)
         { Interval = TimeSpan.FromMilliseconds(120) };
     private SearchRequest? _completedSearchRequest;
@@ -202,6 +203,7 @@ public partial class MainWindow : Window {
             string.IsNullOrEmpty(SearchBox.Text) ? Visibility.Visible : Visibility.Collapsed;
         SearchBox.PreviewKeyDown += SearchBox_PreviewKeyDown;
         SearchBox.KeyDown += SearchBox_KeyDown;
+        SearchBox.LostKeyboardFocus += (_, _) => CompleteSearchTextFrame();
         ResultsList.MouseDoubleClick += (_, __) => OpenSelected();
         InitializeSearchPaging();
         InitializeSearchGrid();
@@ -390,6 +392,7 @@ public partial class MainWindow : Window {
     internal void PrepareForShutdown() {
         if (_isPreparedForShutdown) return;
         _isPreparedForShutdown = true;
+        CompleteSearchTextFrame();
         StopStartMenu();
         _indexProgressTimer.Stop();
         _indexProgressClock.Stop();
@@ -1265,6 +1268,7 @@ public partial class MainWindow : Window {
     }
     private async void SearchBox_TextChanged(object sender, TextChangedEventArgs e) {
         if (_restoringSearch) return;
+        if (SearchBox.IsKeyboardFocused) SearchBox.UpdateLayout();
         var query = SearchBox.Text;
         if (BrowsingApplications) {
             ShowApplicationMatches(query);
@@ -1295,8 +1299,25 @@ public partial class MainWindow : Window {
             CancelSearchThumbnailRequests();
             _searchResults.Clear();
         } else {
+            if (SearchBox.IsKeyboardFocused && IsVisible && !_isNaturalLanguageMode && FileSearchReady)
+                TrackSearchTextFrame();
             BeginSearch(query, debounce: _isNaturalLanguageMode);
         }
+    }
+
+    private void TrackSearchTextFrame() {
+        if (_searchTextFrame != null) return;
+        _searchTextFrame = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        System.Windows.Media.CompositionTarget.Rendering += OnSearchTextFrame;
+    }
+
+    private void OnSearchTextFrame(object? sender, EventArgs e) => CompleteSearchTextFrame();
+
+    private void CompleteSearchTextFrame() {
+        if (_searchTextFrame is not { } frame) return;
+        _searchTextFrame = null;
+        System.Windows.Media.CompositionTarget.Rendering -= OnSearchTextFrame;
+        frame.TrySetResult();
     }
 
     private sealed class SearchOperation : IDisposable {
@@ -1685,6 +1706,11 @@ public partial class MainWindow : Window {
 
             if (naturalLanguageMode || previousOutcome != null)
                 await WaitForSearchPresentationAsync(cancellationToken);
+            else if (SearchBox.IsKeyboardFocused) {
+                if (_searchTextFrame is { } textFrame)
+                    await textFrame.Task.WaitAsync(cancellationToken);
+                await Dispatcher.Yield(DispatcherPriority.Background);
+            }
             cancellationToken.ThrowIfCancellationRequested();
             if (!IsCurrentSearch(searchVersion)) return;
             if (newFileSearch) {
@@ -1937,8 +1963,13 @@ public partial class MainWindow : Window {
             var wanted = new HashSet<SearchResultViewModel>();
             foreach (var result in results)
                 if (existing.TryGetValue(result.FullPath, out var item)) wanted.Add(item);
-            for (var i = _searchResults.Count - 1; i >= 0; i--)
-                if (!wanted.Contains(_searchResults[i])) _searchResults.RemoveAt(i);
+            if (wanted.Count == 0) {
+                _searchResults.Clear();
+                existing.Clear();
+            } else {
+                for (var i = _searchResults.Count - 1; i >= 0; i--)
+                    if (!wanted.Contains(_searchResults[i])) _searchResults.RemoveAt(i);
+            }
         }
         if (startAtTop) ScrollSearchResultsToTop();
 
@@ -1967,9 +1998,11 @@ public partial class MainWindow : Window {
             cancellationToken.ThrowIfCancellationRequested();
             if (existing.Remove(result.FullPath, out var item)) {
                 item.Score = result.Score;
+                var highlightChanged = item.HighlightQuery != _resultHighlightQuery;
                 item.HighlightQuery = _resultHighlightQuery;
                 if (slot < _searchResults.Count && ReferenceEquals(_searchResults[slot], item)) {
                     slot++;
+                    if (highlightChanged) await YieldToInputIfNeededAsync();
                     continue;
                 }
                 var currentIndex = _searchResults.IndexOf(item);
