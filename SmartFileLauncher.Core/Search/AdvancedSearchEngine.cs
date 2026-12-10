@@ -238,7 +238,8 @@ public class AdvancedSearchEngine
         {
             var results = new List<SearchResult>();
             var parts = FolderWords(phrase);
-            foreach (var item in Directories(words[0]))
+            foreach (var item in Directories(words[0],
+                         name => !name.Any(char.IsWhiteSpace) && FolderWords(NormalizeFolderText(name)) == parts))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (item.IsDirectory && !item.Name.Any(char.IsWhiteSpace) &&
@@ -251,14 +252,24 @@ public class AdvancedSearchEngine
             return results;
         }
 
-        IReadOnlyCollection<SearchItem> Directories(string token) => state is FileIndexReader reader
-            ? reader.GetDirectories(token, cancellationToken)
+        IReadOnlyCollection<SearchItem> Directories(string token, Func<string, bool> acceptName) => state is FileIndexReader reader
+            ? reader.GetDirectories(token, cancellationToken, acceptName)
             : state.Get(token, cancellationToken);
+
+        bool NamesMatch(string folderName, bool nameFirst)
+        {
+            var name = NormalizeFolderText(folderName);
+            return namedAncestor != null
+                ? name == phrase
+                : nameFirst
+                    ? phrase.StartsWith(name + " ", StringComparison.Ordinal)
+                    : phrase.EndsWith(" " + name, StringComparison.Ordinal);
+        }
 
         List<SearchResult> FindMatches(string token, bool nameFirst)
         {
             var results = new List<SearchResult>();
-            foreach (var item in Directories(token))
+            foreach (var item in Directories(token, folderName => NamesMatch(folderName, nameFirst)))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!item.IsDirectory ||

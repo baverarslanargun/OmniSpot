@@ -174,10 +174,11 @@ internal sealed class FileIndexReader(IReadOnlyList<(FileIndex Index, IReadOnlyL
     public IReadOnlyCollection<SearchItem> Get(string token, CancellationToken cancellationToken = default) =>
         Tokens(token, TokenMatch.Exact, 0, cancellationToken);
 
-    internal IReadOnlyCollection<SearchItem> GetDirectories(string token, CancellationToken cancellationToken = default) =>
+    internal IReadOnlyCollection<SearchItem> GetDirectories(string token, CancellationToken cancellationToken = default,
+        Func<string, bool>? acceptName = null) =>
         volumes.Count == 1
-            ? volumes[0].Index.TokenDirectories(token, volumes[0].Scope, cancellationToken)
-            : volumes.SelectMany(volume => volume.Index.TokenDirectories(token, volume.Scope, cancellationToken)).ToArray();
+            ? volumes[0].Index.TokenDirectories(token, volumes[0].Scope, cancellationToken, acceptName)
+            : volumes.SelectMany(volume => volume.Index.TokenDirectories(token, volume.Scope, cancellationToken, acceptName)).ToArray();
 
     public IReadOnlyCollection<SearchItem> GetPartial(string token, CancellationToken cancellationToken = default) =>
         Tokens(token, TokenMatch.Partial, 0, cancellationToken);

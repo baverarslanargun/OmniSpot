@@ -160,19 +160,29 @@ public sealed partial class FileIndex
     }
 
     private List<SearchItem> ItemsNamed(ulong[] bits, HashSet<uint>? scope, CancellationToken cancellationToken,
-        bool directoriesOnly = false)
+        bool directoriesOnly = false, Func<string, bool>? acceptName = null)
     {
         var result = new List<SearchItem>();
         if (!bits.AsSpan().ContainsAnyExcept(0UL)) return result;
+        Dictionary<int, bool>? accepted = acceptName == null ? null : [];
         for (var row = 0u; row < _count; row++)
         {
             if ((row & 65535) == 0) cancellationToken.ThrowIfCancellationRequested();
-            if ((!directoriesOnly || IsDirectory(row)) && IsNamedRow(bits, row, scope)) result.Add(ToItem(row));
+            if ((!directoriesOnly || IsDirectory(row)) && IsNamedRow(bits, row, scope) && Accepts(row)) result.Add(ToItem(row));
         }
         return result;
+
+        bool Accepts(uint row)
+        {
+            if (accepted == null) return true;
+            var name = _name[row];
+            if (!accepted.TryGetValue(name, out var accept)) accepted[name] = accept = acceptName!(_names.Text(name));
+            return accept;
+        }
     }
 
-    internal IReadOnlyList<SearchItem> TokenDirectories(string token, IReadOnlyList<string>? scope, CancellationToken cancellationToken)
+    internal IReadOnlyList<SearchItem> TokenDirectories(string token, IReadOnlyList<string>? scope, CancellationToken cancellationToken,
+        Func<string, bool>? acceptName = null)
     {
         if (string.IsNullOrWhiteSpace(token)) return [];
         var upper = Encoding.UTF8.GetBytes(token.ToUpperInvariant());
@@ -181,7 +191,7 @@ public sealed partial class FileIndex
         try
         {
             return ItemsNamed(_names.Find(upper, plain, true, cancellationToken), ResolveScope(scope), cancellationToken,
-                directoriesOnly: true);
+                directoriesOnly: true, acceptName: acceptName);
         }
         finally { _lock.ExitReadLock(); }
     }
