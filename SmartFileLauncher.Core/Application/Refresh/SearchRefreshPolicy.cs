@@ -15,7 +15,8 @@ public static class SearchRefreshPolicy
     {
         if (request == null || string.IsNullOrWhiteSpace(request.Query)) return false;
         if (!literalNamesOnly || change.IsDirectory ||
-            request.View.Filter.Date != FilterDateRange.Any || change.AffectedNames == null) return true;
+            request.View.Filter.Date != FilterDateRange.Any || change.AffectedNames == null ||
+            PathSearchQuery.IsPath(request.Query)) return true;
         if (request.NaturalLanguageMode)
         {
             if (outcome == null) return true;

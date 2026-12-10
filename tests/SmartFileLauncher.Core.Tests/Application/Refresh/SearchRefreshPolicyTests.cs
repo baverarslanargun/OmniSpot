@@ -9,8 +9,8 @@ namespace SmartFileLauncher.Core.Tests.Application.Refresh;
 public sealed class SearchRefreshPolicyTests
 {
     [Theory]
-    [InlineData("baver.tr", "cache.tmp", false)]
-    [InlineData("baver.tr", "BAVER.TR-old.zip", true)]
+    [InlineData("ornek.tr", "cache.tmp", false)]
+    [InlineData("ornek.tr", "ornek.TR-old.zip", true)]
     [InlineData("yeni", "eski.txt", false)]
     [InlineData("çağ", "ÇAĞRI.txt", true)]
     [InlineData("çağrı", "çağrı.txt", true)]
@@ -27,6 +27,19 @@ public sealed class SearchRefreshPolicyTests
     {
         Assert.Equal(expected, SearchRefreshPolicy.ShouldRefresh(new() { AffectedNames = [name] },
             new(query, false, true), literalNamesOnly: true));
+    }
+
+    [Fact]
+    public void PathSearchRefreshesWhenAFilesParentPathCanMatch()
+    {
+        var change = new FileChangeEvent
+        {
+            FullPath = @"C:\Users\ornek\OneDrive\Masaüstü\rapor.pdf",
+            AffectedNames = ["rapor.pdf"]
+        };
+
+        Assert.True(SearchRefreshPolicy.ShouldRefresh(change, new(@"ornek\onedrive\mas", false, true),
+            literalNamesOnly: true));
     }
 
     [Fact]
@@ -81,11 +94,11 @@ public sealed class SearchRefreshPolicyTests
     {
         var change = new FileChangeEvent { AffectedNames = ["ilgisiz.png"] };
         Assert.True(SearchRefreshPolicy.ShouldRefresh(change, AiRequest, true,
-            AiOutcome(AiQuery(hardExtensions: ["png"], anchors: ["baver"]))));
+            AiOutcome(AiQuery(hardExtensions: ["png"], anchors: ["ornek"]))));
         Assert.True(SearchRefreshPolicy.ShouldRefresh(change, AiRequest, true,
-            AiOutcome(AiQuery(hardExtensions: ["png"], original: ["baver"]))));
+            AiOutcome(AiQuery(hardExtensions: ["png"], original: ["ornek"]))));
         var hinted = AiQuery(hardExtensions: ["png"], context: ["tr"]);
-        hinted.FolderHints.Add(new FolderHint { Name = "baver tr", Weight = 1 });
+        hinted.FolderHints.Add(new FolderHint { Name = "ornek tr", Weight = 1 });
         Assert.True(SearchRefreshPolicy.ShouldRefresh(change, AiRequest, true, AiOutcome(hinted)));
         var filterOnly = AiQuery(hardExtensions: ["png"]);
         filterOnly.FilterOnlyMode = true;
@@ -123,12 +136,12 @@ public sealed class SearchRefreshPolicyTests
     public void AiRequestAnsweredByLiteralSearchUsesTheLiteralNameMatcher()
     {
         var literal = new SearchOutcome([], SearchExecutionMode.Standard, false, null, null, null, null);
-        var request = new SearchRequest("baver", true, true);
+        var request = new SearchRequest("ornek", true, true);
         Assert.False(SearchRefreshPolicy.ShouldRefresh(new() { AffectedNames = ["cache.tmp"] }, request, true, literal));
-        Assert.True(SearchRefreshPolicy.ShouldRefresh(new() { AffectedNames = ["baver.tr"] }, request, true, literal));
+        Assert.True(SearchRefreshPolicy.ShouldRefresh(new() { AffectedNames = ["ornek.tr"] }, request, true, literal));
     }
 
-    private static readonly SearchRequest AiRequest = new("baver tr resim dosyaları", true, true);
+    private static readonly SearchRequest AiRequest = new("ornek tr resim dosyaları", true, true);
 
     private static SearchOutcome AiOutcome(StructuredQuery query) =>
         new([], SearchExecutionMode.Advanced, false, null, null, null, query);

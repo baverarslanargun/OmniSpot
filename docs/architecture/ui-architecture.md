@@ -12,6 +12,10 @@ Tamamen lokal çalışan WPF tam ekran overlay uygulaması. Core katmanı dosya 
 ## Akış
 1. Uygulama açılır, Desktop taranır, indeksler oluşturulur.
 2. Kullanıcı arama kutusuna yazar, her değişimde arama tetiklenir.
+   Ters eğik çizgi içeren sorgular yerel yol araması olarak işlenir. Örneğin
+   `OneDrive\mas`, yolunda bu parça geçen dosya ve klasörleri bulur. Eşleşen
+   bir klasörün altındaki indekslenmiş öğeler de sonuçlara girer. Tam yol
+   yapıştırılabilir ve mevcut filtreler ile klasör kapsamı uygulanır.
 3. Tokenizasyon + indeks sorgusu + skor + sonuç listesi.
 4. Çift tıklama ile dosya varsayılan uygulamada açılır, kullanım frekansı artar.
 
