@@ -345,9 +345,15 @@ internal sealed class IndexNames
     internal ulong[] Find(byte[] upper, byte[] plain, bool wholeWord, CancellationToken cancellationToken)
     {
         var bits = new ulong[(_count + 63) >> 6];
+        Find(upper, plain, wholeWord, bits, cancellationToken);
+        return bits;
+    }
+
+    internal void Find(byte[] upper, byte[] plain, bool wholeWord, ulong[] bits, CancellationToken cancellationToken)
+    {
+        if (bits.Length < (_count + 63) >> 6) throw new ArgumentException("Bit kümesi ad sayısından kısa.", nameof(bits));
         Scan(_pool, _poolUsed, _offset, null, _count, upper, wholeWord, bits, cancellationToken);
         FindFolded(upper, plain, wholeWord, bits, cancellationToken);
-        return bits;
     }
 
     internal ulong[] FindFolded(byte[] upper, byte[] plain, CancellationToken cancellationToken)

@@ -47,6 +47,104 @@ public sealed class FileIndexAiRowParityTests
         }
     }
 
+    public static TheoryData<string, string> ViewCases()
+    {
+        var data = new TheoryData<string, string>();
+        foreach (var query in ViewQueries)
+        foreach (var view in Views().Keys)
+            data.Add(query, view);
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(ViewCases))]
+    public void RowSearchMatchesTheGeneralEngineInEveryView(string name, string viewName)
+    {
+        using var c = BuildVolume(@"C:\", 11);
+        using var d = BuildVolume(@"D:\", 29);
+        var reader = new FileIndexReader([(c, null), (d, [@"D:\Is", @"D:\Projeler"])]);
+        var tokenizer = new BasicTokenizer();
+        var scoring = new BasicScoringStrategy();
+        var rows = new AdvancedSearchEngine(_ => reader, tokenizer, scoring);
+        var general = new AdvancedSearchEngine(_ => new GeneralReader(reader), tokenizer, scoring);
+        var query = QueryCases()[name];
+        var view = Views()[viewName];
+
+        foreach (var limit in new[] { 4000, 7 })
+        {
+            var expected = general.Search(query(), limit, view).Select(Key).ToArray();
+            var actual = rows.Search(query(), limit, view).Select(Key).ToArray();
+            Assert.Equal(expected, actual);
+        }
+    }
+
+    public static TheoryData<string, string> FilterCases()
+    {
+        var data = new TheoryData<string, string>();
+        foreach (var query in FilterQueries().Keys)
+        foreach (var view in Views().Keys)
+            data.Add(query, view);
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(FilterCases))]
+    public void FilterOnlyRowsMatchTheCatalogPathExactly(string name, string viewName)
+    {
+        using var c = BuildVolume(@"C:\", 11);
+        using var d = BuildVolume(@"D:\", 29);
+        var reader = new FileIndexReader([(c, null), (d, [@"D:\Is", @"D:\Projeler"])]);
+        var tokenizer = new BasicTokenizer();
+        var scoring = new BasicScoringStrategy();
+        var rows = new AdvancedSearchEngine(_ => reader, tokenizer, scoring);
+        var general = new AdvancedSearchEngine(_ => new GeneralReader(reader), tokenizer, scoring);
+        var query = FilterQueries()[name];
+        var view = Views()[viewName];
+
+        foreach (var limit in new[] { 4000, 7 })
+        {
+            var expected = general.Search(query(), limit, view).Select(Key).ToArray();
+            var actual = rows.Search(query(), limit, view).Select(Key).ToArray();
+            Assert.Equal(expected, actual);
+        }
+    }
+
+    [Fact]
+    public void FilterCasesExerciseRealResults()
+    {
+        using var c = BuildVolume(@"C:\", 11);
+        using var d = BuildVolume(@"D:\", 29);
+        var reader = new FileIndexReader([(c, null), (d, [@"D:\Is", @"D:\Projeler"])]);
+        var engine = new AdvancedSearchEngine(_ => reader, new BasicTokenizer(), new BasicScoringStrategy());
+
+        foreach (var (name, query) in FilterQueries())
+        {
+            var found = engine.Search(query(), 4000, ResultView.SearchDefault);
+            Assert.True(found.Count > 5, $"{name}: {found.Count}");
+        }
+        var nested = engine.Search(FilterQueries()["ic-klasor"](), 4000, ResultView.SearchDefault);
+        Assert.Contains(nested, result => result.IsDirectory);
+        Assert.Contains(nested, result => !result.IsDirectory);
+    }
+
+    [Fact]
+    public void ViewCasesExerciseRealResults()
+    {
+        using var c = BuildVolume(@"C:\", 11);
+        using var d = BuildVolume(@"D:\", 29);
+        var reader = new FileIndexReader([(c, null), (d, [@"D:\Is", @"D:\Projeler"])]);
+        var engine = new AdvancedSearchEngine(_ => reader, new BasicTokenizer(), new BasicScoringStrategy());
+
+        foreach (var (viewName, view) in Views())
+        {
+            var total = ViewQueries.Sum(query => engine.Search(QueryCases()[query](), 4000, view).Count);
+            if (viewName == "kapsam-yok") Assert.Equal(0, total);
+            else Assert.True(total > 10, $"{viewName}: {total}");
+        }
+        var byName = engine.Search(QueryCases()["esit-puan"](), 4000, Views()["ada-gore"]).Select(result => result.Name).ToArray();
+        Assert.Equal(byName.Order(StringComparer.OrdinalIgnoreCase), byName);
+    }
+
     [Fact]
     public void ParityCasesExerciseRealResults()
     {
@@ -183,6 +281,106 @@ public sealed class FileIndexAiRowParityTests
             IncludeFolderContents = false,
             FolderHints = [new FolderHint { Name = "Resimler", Weight = 1 }]
         }
+    };
+
+    private static Dictionary<string, Func<StructuredQuery>> FilterQueries() => new()
+    {
+        ["ic-klasor"] = () => new StructuredQuery
+        {
+            OriginalText = "son bir ayda değiştirdiklerim",
+            FilterOnlyMode = true,
+            IncludeFolderContents = true,
+            DateFilter = new DateFilter { ModifiedAfter = "2026-10-01" },
+            TargetType = new TargetType { File = 0.6, Folder = 0.4 }
+        },
+        ["yalniz-klasor"] = () => new StructuredQuery
+        {
+            OriginalText = "geçen ay açtığım klasörler",
+            FilterOnlyMode = true,
+            IncludeFolderContents = true,
+            DateFilter = new DateFilter { ModifiedAfter = "2026-09-20", ModifiedBeforeExclusive = "2026-10-25" },
+            TargetType = new TargetType { File = 0, Folder = 1 }
+        },
+        ["tur-boyut"] = () => new StructuredQuery
+        {
+            OriginalText = "büyük resimler",
+            FilterOnlyMode = true,
+            IncludeFolderContents = true,
+            HardExtensions = [".jpg", ".jpeg", ".png", ".heic"],
+            FileTypes = ["image"],
+            SizeFilter = new SizeFilter { MinMb = 1, MaxMb = 6 },
+            TargetType = new TargetType { File = 1, Folder = 0 }
+        },
+        ["olusturma"] = () => new StructuredQuery
+        {
+            OriginalText = "eylülde oluşturduklarım",
+            FilterOnlyMode = true,
+            IncludeFolderContents = true,
+            DateFilter = new DateFilter { CreatedAfter = "2026-09-01", CreatedBeforeExclusive = "2026-10-01" }
+        },
+        ["zorunlu-klasor"] = () => new StructuredQuery
+        {
+            OriginalText = "Belgeler klasöründe bu ay değişenler",
+            FilterOnlyMode = true,
+            IncludeFolderContents = true,
+            RequiredFolders = [new FolderHint { Name = "Belgeler", Weight = 1 }],
+            DateFilter = new DateFilter { ModifiedAfter = "2026-09-15" },
+            TargetType = new TargetType { File = 0.6, Folder = 0.4 }
+        },
+        ["zorunlu-ad"] = () => new StructuredQuery
+        {
+            OriginalText = "rapor adlı dosyalar",
+            FilterOnlyMode = true,
+            IncludeFolderContents = false,
+            RequiredName = "rapor",
+            DateFilter = new DateFilter { ModifiedAfter = "2026-08-20" }
+        },
+        ["ipucu-yumusak"] = () => new StructuredQuery
+        {
+            OriginalText = "medya klasörlerindeki yeni belgeler",
+            FilterOnlyMode = true,
+            IncludeFolderContents = true,
+            FolderHints = [new FolderHint { Name = "medya", Weight = 0.8 }, new FolderHint { Name = "baver tr", Weight = 1 }],
+            FolderContextTerms = [new SearchTerm { Text = "masaüstü", AnchorGroup = 0, Weight = 0.9 }],
+            SoftExtensions = [".pdf", "docx"],
+            DateFilter = new DateFilter { ModifiedAfter = "2026-10-10" }
+        },
+        ["icerik-kapali"] = () => new StructuredQuery
+        {
+            OriginalText = "dün değişenler",
+            FilterOnlyMode = true,
+            IncludeFolderContents = false,
+            DateFilter = new DateFilter { ModifiedAfter = "2026-10-20" },
+            TargetType = new TargetType { File = 0.5, Folder = 0.5 }
+        },
+        ["metinsiz"] = () => new StructuredQuery
+        {
+            FilterOnlyMode = true,
+            IncludeFolderContents = true,
+            FolderHints = [new FolderHint { Name = "Projeler", Weight = 1 }],
+            DateFilter = new DateFilter { ModifiedAfter = "2026-09-01" },
+            TargetType = new TargetType { File = 0.6, Folder = 0.4 }
+        }
+    };
+
+    private static readonly string[] ViewQueries =
+        ["resim-kapsam", "iki-terim-her-tur", "tarih-boyut", "klasor-baglami", "esit-puan", "adli-klasor", "turkce-harfler"];
+
+    private static Dictionary<string, ResultView> Views() => new()
+    {
+        ["yalniz-dosya"] = new(new ItemFilter(Kind: FilterItemKind.FilesOnly)),
+        ["yalniz-klasor"] = new(new ItemFilter(Kind: FilterItemKind.FoldersOnly)),
+        ["belge-resim"] = new(new ItemFilter(FileFilterCategory.Document | FileFilterCategory.Image)),
+        ["buyuk-son-yil"] = new(new ItemFilter(Date: FilterDateRange.LastYear, Size: FilterSizeRange.Medium)),
+        ["ada-gore"] = new(ItemFilter.None, ItemSort.NameAscending),
+        ["ada-gore-ters"] = new(ItemFilter.None, new ItemSort(SortField.Name, Descending: true)),
+        ["tarihe-gore"] = new(ItemFilter.None, new ItemSort(SortField.Modified)),
+        ["boyuta-gore"] = new(ItemFilter.None, new ItemSort(SortField.Size)),
+        ["ture-gore"] = new(ItemFilter.None, new ItemSort(SortField.Kind, Descending: false)),
+        ["kapsam-c"] = new(ItemFilter.None, ItemSort.Relevance) { Scope = @"C:\Belgeler" },
+        ["kapsam-d-tarih"] = new(new ItemFilter(Kind: FilterItemKind.FilesOnly), new ItemSort(SortField.Modified)) { Scope = @"D:\Is" },
+        ["kapsam-kok"] = new(ItemFilter.None, ItemSort.Relevance) { Scope = @"D:\" },
+        ["kapsam-yok"] = new(ItemFilter.None, ItemSort.Relevance) { Scope = @"E:\Yok" }
     };
 
     private static SearchTerm Term(string text, double weight, SearchTermCategory category = SearchTermCategory.Exact,

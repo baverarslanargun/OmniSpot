@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text;
+using SmartFileLauncher.Core.Filtering;
 using SmartFileLauncher.Core.Models;
 using SmartFileLauncher.Core.Search;
 
@@ -26,44 +27,80 @@ internal sealed class AiRowQuery
     internal required Func<string, string> Normalize { get; init; }
     internal required Func<string, IEnumerable<string>> Tokenize { get; init; }
     internal required IReadOnlySet<string> ConfirmedFolders { get; init; }
+    internal ItemFilter? ViewFilter { get; init; }
+    internal string? ViewScope { get; init; }
+    internal DateTime Now { get; init; } = DateTime.Now;
+    internal AiFilterOnly? FilterOnly { get; init; }
 
     internal bool ScoresFolders => HintScores.Count > 0 || FolderContext.Count > 0;
 
     internal bool ScoresNames => NameTerms.Count > 0 || ContextTokens.Length > 0;
 }
 
-internal sealed class AiTokenMatches(object names, int generation, ulong[][] partial, ulong[][] exact, ulong found)
+internal readonly record struct AiSortKeys(bool Directory, long? Size, DateTime? Modified);
+
+internal sealed class AiFilterOnly
+{
+    internal required QueryCatalogFilter Catalog { get; init; }
+    internal required HashSet<string>? PathFolders { get; init; }
+    internal required HashSet<string> AllowedExtensions { get; init; }
+    internal required bool OffersFolders { get; init; }
+    internal required bool NestsFolders { get; init; }
+    internal required bool IncludeContents { get; init; }
+    internal required DateFilter? Dates { get; init; }
+    internal required SizeFilter? Size { get; init; }
+}
+
+internal sealed class AiTokenMatches(object names, int generation, ulong[][] partial, ulong[][] exact, ulong found,
+    BitsetScratch scratch) : IDisposable
 {
     internal object Names { get; } = names;
     internal int Generation { get; } = generation;
     internal ulong[][] Partial { get; } = partial;
     internal ulong[][] Exact { get; } = exact;
     internal ulong Found { get; } = found;
+
+    public void Dispose() => scratch.Dispose();
 }
 
-internal sealed class AiRowResults(int capacity)
+internal sealed class AiRowResults
 {
-    private readonly PriorityQueue<Entry, Entry> _queue = new(Comparer<Entry>.Create((left, right) => Compare(right, left)));
+    private readonly int _capacity;
+    private readonly ItemSort _sort;
+    private readonly PriorityQueue<Entry, Entry> _queue;
 
-    internal double Threshold => capacity > 0 && _queue.Count >= capacity ? _queue.Peek().Score : double.NegativeInfinity;
+    internal AiRowResults(int capacity, ItemSort? sort = null)
+    {
+        _capacity = capacity;
+        _sort = sort ?? ItemSort.Relevance;
+        _queue = new(Comparer<Entry>.Create((left, right) => Compare(right, left)));
+    }
+
+    internal double Threshold =>
+        _sort.IsRelevance && _capacity > 0 && _queue.Count >= _capacity ? _queue.Peek().Score : double.NegativeInfinity;
 
     internal void Offer(SearchResult result) => Offer(new Entry(result));
 
     internal void Offer(double score, FileIndex index, uint row)
     {
-        if (_queue.Count >= capacity && capacity > 0)
+        if (!_sort.IsRelevance)
+        {
+            Offer(new Entry(score, index, row, index.SortKeysOf(row)));
+            return;
+        }
+        if (_queue.Count >= _capacity && _capacity > 0)
         {
             var worst = _queue.Peek();
             if (score < worst.Score) return;
             if (score == worst.Score && index.CompareAiName(row, worst.Name) > 0) return;
         }
-        Offer(new Entry(score, index, row));
+        Offer(new Entry(score, index, row, default));
     }
 
     private void Offer(Entry entry)
     {
-        if (capacity <= 0) return;
-        if (_queue.Count < capacity) _queue.Enqueue(entry, entry);
+        if (_capacity <= 0) return;
+        if (_queue.Count < _capacity) _queue.Enqueue(entry, entry);
         else if (Compare(entry, _queue.Peek()) < 0) _queue.EnqueueDequeue(entry, entry);
     }
 
@@ -80,16 +117,54 @@ internal sealed class AiRowResults(int capacity)
         return results;
     }
 
-    private static int Compare(Entry x, Entry y)
+    private int Compare(Entry x, Entry y)
     {
         if (ReferenceEquals(x, y)) return 0;
+        if (!_sort.IsRelevance) return CompareSorted(x, y);
         var byScore = y.Score.CompareTo(x.Score);
         if (byScore != 0) return byScore;
+        return CompareNameAndPath(x, y);
+    }
+
+    private int CompareSorted(Entry left, Entry right)
+    {
+        if (_sort.Field is SortField.Size or SortField.Modified)
+        {
+            var leftMissing = Missing(left);
+            var rightMissing = Missing(right);
+            if (leftMissing != rightMissing) return leftMissing ? 1 : -1;
+            if (leftMissing) return Tiebreak(left, right);
+        }
+        var primary = _sort.Field switch
+        {
+            SortField.Name => string.Compare(left.Name, right.Name, StringComparison.OrdinalIgnoreCase),
+            SortField.Kind => string.Compare(Extension(left), Extension(right), StringComparison.OrdinalIgnoreCase),
+            SortField.Size => (left.Keys.Size ?? 0).CompareTo(right.Keys.Size ?? 0),
+            SortField.Modified => left.Keys.Modified!.Value.CompareTo(right.Keys.Modified!.Value),
+            _ => left.Score.CompareTo(right.Score)
+        };
+        return primary != 0 ? _sort.Descending ? -primary : primary : Tiebreak(left, right);
+    }
+
+    private static int Tiebreak(Entry left, Entry right)
+    {
+        var byScore = right.Score.CompareTo(left.Score);
+        return byScore != 0 ? byScore : CompareNameAndPath(left, right);
+    }
+
+    private static int CompareNameAndPath(Entry x, Entry y)
+    {
         var byName = string.Compare(x.Name, y.Name, StringComparison.OrdinalIgnoreCase);
         if (byName != 0) return byName;
         var byPath = string.Compare(x.Path, y.Path, StringComparison.OrdinalIgnoreCase);
         return byPath != 0 ? byPath : string.CompareOrdinal(x.Path, y.Path);
     }
+
+    private bool Missing(Entry entry) => _sort.Field == SortField.Size
+        ? entry.Keys.Directory || entry.Keys.Size == null
+        : entry.Keys.Modified == null;
+
+    private static string Extension(Entry entry) => entry.Keys.Directory ? string.Empty : System.IO.Path.GetExtension(entry.Name);
 
     private sealed class Entry
     {
@@ -102,16 +177,19 @@ internal sealed class AiRowResults(int capacity)
             Score = result.Score;
             _name = result.Name;
             _path = result.FullPath;
+            Keys = new(result.IsDirectory, result.SizeBytes, result.LastWriteTime);
         }
 
-        internal Entry(double score, FileIndex index, uint row)
+        internal Entry(double score, FileIndex index, uint row, AiSortKeys keys)
         {
             Score = score;
             Index = index;
             Row = row;
+            Keys = keys;
         }
 
         internal double Score { get; }
+        internal AiSortKeys Keys { get; }
         internal FileIndex? Index { get; }
         internal uint Row { get; }
         internal SearchResult? Result { get; private set; }
@@ -154,6 +232,12 @@ public sealed partial class FileIndex
         }
     }
 
+    internal AiSortKeys SortKeysOf(uint row)
+    {
+        var directory = IsDirectory(row);
+        return new AiSortKeys(directory, directory ? null : _size[row], ModifiedOf(row));
+    }
+
     internal SearchResult AiResult(uint row, string name, string path, double score)
     {
         var directory = IsDirectory(row);
@@ -170,10 +254,11 @@ public sealed partial class FileIndex
 
     internal AiTokenMatches MatchAiTokens(AiRowQuery query, IReadOnlyList<string>? scope, CancellationToken cancellationToken)
     {
+        var scratch = new BitsetScratch();
         _lock.EnterReadLock();
         try
         {
-            var (partial, exact) = FindAiTokens(query.Tokens, cancellationToken);
+            var (partial, exact) = FindAiTokens(query.Tokens, scratch, cancellationToken);
             var rows = ResolveScope(scope);
             var pending = 0UL;
             for (var i = 0; i < partial.Length; i++)
@@ -194,23 +279,29 @@ public sealed partial class FileIndex
                 found |= hits;
                 pending &= ~hits;
             }
-            return new AiTokenMatches(_names, _generation, partial, exact, found);
+            return new AiTokenMatches(_names, _generation, partial, exact, found, scratch);
+        }
+        catch
+        {
+            scratch.Dispose();
+            throw;
         }
         finally { _lock.ExitReadLock(); }
     }
 
-    internal void ScoreAiRows(AiRowQuery query, IReadOnlyList<string>? scope, AiTokenMatches matches, ulong fuzzy,
+    internal void ScoreAiRows(AiRowQuery query, IReadOnlyList<string>? scope, AiTokenMatches? matches, ulong fuzzy,
         AiRowResults results, CancellationToken cancellationToken)
     {
+        using var scratch = new BitsetScratch();
         _lock.EnterReadLock();
-        byte[]? folderState = null;
+        CatalogNameFilter? catalogNames = null;
         try
         {
             var tokens = query.Tokens;
             var count = tokens.Length;
-            var (partial, exact) = ReferenceEquals(matches.Names, _names) && matches.Generation == _generation
+            var (partial, exact) = matches != null && ReferenceEquals(matches.Names, _names) && matches.Generation == _generation
                 ? (matches.Partial, matches.Exact)
-                : FindAiTokens(tokens, cancellationToken);
+                : FindAiTokens(tokens, scratch, cancellationToken);
             var words = (_names.Count + 63) >> 6;
             var near = new ulong[]?[count];
             for (var rest = fuzzy; rest != 0; rest &= rest - 1)
@@ -218,15 +309,20 @@ public sealed partial class FileIndex
                 var i = BitOperations.TrailingZeroCount(rest);
                 if (i >= count) break;
                 var plain = Encoding.UTF8.GetBytes(IndexNames.Plain(tokens[i].Token));
-                var set = new ulong[words];
+                var set = scratch.Rent(words);
                 foreach (var word in NearWords(plain, tokens[i].Token.Length >= 7 ? 2 : 1, cancellationToken))
-                    Or(set, _names.Find(word, word, true, cancellationToken));
+                {
+                    var found = scratch.Rent(words);
+                    _names.Find(word, word, true, found, cancellationToken);
+                    Or(set, found);
+                    scratch.Release(found);
+                }
                 near[i] = set;
             }
 
-            var own = new ulong[words];
-            var expandable = new ulong[words];
-            var parentNames = new ulong[words];
+            var own = scratch.Rent(words);
+            var expandable = scratch.Rent(words);
+            var parentNames = scratch.Rent(words);
             for (var i = 0; i < count; i++)
             {
                 Or(own, partial[i]);
@@ -245,11 +341,11 @@ public sealed partial class FileIndex
             ulong[]? nameScoreNames = null;
             if (query.ScoresNames)
             {
-                nameScoreNames = new ulong[words];
+                nameScoreNames = scratch.Rent(words);
                 foreach (var set in termNames) Or(nameScoreNames, set);
                 foreach (var set in contextTokenNames) Or(nameScoreNames, set);
             }
-            var relevant = new ulong[words];
+            var relevant = scratch.Rent(words);
             Or(relevant, expandable);
             if (hintRaw != null) Or(relevant, hintRaw);
             if (requiredRaw != null) Or(relevant, requiredRaw);
@@ -274,25 +370,71 @@ public sealed partial class FileIndex
             var softIndexes = new Dictionary<int, int>();
             var weights = new List<(int Token, double Weight)>(Math.Max(4, count));
             var chain = new List<uint>();
-            folderState = ArrayPool<byte>.Shared.Rent(_count);
-            folderState.AsSpan(0, _count).Clear();
+            var stateWords = (int)((_count + 63) >> 6);
+            var known = scratch.Rent(stateWords);
+            var hotFolders = scratch.Rent(stateWords);
             var stateLength = _count;
+            var viewScopeRow = query.ViewScope is { } viewScope ? FindPath(viewScope) : NoRow;
+            if (query.ViewScope != null && viewScopeRow == NoRow) return;
+            var filterOnly = query.FilterOnly;
+            CatalogRowFilter? catalogRows = null;
+            ulong[]? hasKnown = null, hasValue = null, passKnown = null, passValue = null;
+            var rootHas = false;
+            DateTime? createdAfter = null, createdBefore = null, modifiedAfter = null, modifiedBefore = null;
+            var folderChain = new List<uint>();
+            if (filterOnly != null)
+            {
+                var catalog = filterOnly.Catalog;
+                if (catalog.PathSegments is not null || catalog.AllowedExtensions is { Count: > 0 })
+                {
+                    catalogNames = new CatalogNameFilter(catalog, RootPath);
+                    catalogNames.Prepare(_names, cancellationToken);
+                }
+                catalogRows = new CatalogRowFilter(catalog);
+                if (filterOnly.PathFolders is { } pathFolders)
+                {
+                    hasKnown = scratch.Rent(stateWords);
+                    hasValue = scratch.Rent(stateWords);
+                    rootHas = Path.TrimEndingDirectorySeparator(RootPath)
+                        .Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Any(pathFolders.Contains);
+                }
+                if (filterOnly.NestsFolders)
+                {
+                    passKnown = scratch.Rent(stateWords);
+                    passValue = scratch.Rent(stateWords);
+                }
+                var dates = filterOnly.Dates;
+                createdAfter = dates?.CreatedAfter != null && DateTime.TryParse(dates.CreatedAfter, out var ca) ? ca : null;
+                createdBefore = dates?.CreatedBeforeExclusive != null && DateTime.TryParse(dates.CreatedBeforeExclusive, out var cb) ? cb : null;
+                modifiedAfter = dates?.ModifiedAfter != null && DateTime.TryParse(dates.ModifiedAfter, out var ma) ? ma : null;
+                modifiedBefore = dates?.ModifiedBeforeExclusive != null && DateTime.TryParse(dates.ModifiedBeforeExclusive, out var mb) ? mb : null;
+            }
 
             for (var row = 0u; row < _count; row++)
             {
                 if ((row & 65535) == 0) cancellationToken.ThrowIfCancellationRequested();
                 if (row == _root || !IsAlive(row)) continue;
+                if (catalogRows != null && !catalogRows.Matches(this, row, rows, catalogNames)) continue;
                 var name = _name[row];
                 var directory = IsDirectory(row);
                 var parent = _parent[row];
-                var matched = Has(own, name);
+                var matched = filterOnly == null && Has(own, name);
+                if (filterOnly != null && !FilterCandidate(row, directory)) continue;
                 var info = parent == _root || parent == NoRow || !Hot(parent) ? rootInfo : Folder(parent);
-                var expands = query.FolderHints != null && info.Hinted || !directory && info.Inherited.Length > 0;
-                if (!matched && !expands) continue;
-                if (!InScope(row, rows) || !MatchesTokenCandidate(row, query.Metadata, metadataExtensions)) continue;
-                if (directory && confirmed.Contains(row)) continue;
-                if (query.RequiredFolders != null && !info.Required) continue;
+                if (filterOnly == null)
+                {
+                    var expands = query.FolderHints != null && info.Hinted || !directory && info.Inherited.Length > 0;
+                    if (!matched && !expands) continue;
+                    if (!InScope(row, rows) || !MatchesTokenCandidate(row, query.Metadata, metadataExtensions)) continue;
+                    if (directory && confirmed.Contains(row)) continue;
+                    if (query.RequiredFolders != null && !info.Required) continue;
+                }
                 if (query.RequiredName is { } requiredName && !AdvancedSearchEngine.ContainsRequiredName(NameOf(row), requiredName)) continue;
+                if (query.ViewScope != null && !UnderViewScope(row)) continue;
+                if (query.ViewFilter is { } viewFilter && !viewFilter.Matches(
+                        viewFilter.Categories == FileFilterCategory.None || directory ? "" : NameOf(row),
+                        directory, directory ? null : _size[row], ModifiedOf(row), query.Now))
+                    continue;
 
                 weights.Clear();
                 if (matched)
@@ -345,6 +487,88 @@ public sealed partial class FileIndex
             }
             results.Seal(this);
 
+            bool FilterCandidate(uint row, bool directory)
+            {
+                var only = filterOnly!;
+                if (only.PathFolders is { } pathFolders &&
+                    !(directory ? FolderHas(row) : pathFolders.Contains(NameOf(row)) || FolderHas(_parent[row])))
+                    return false;
+                if (!ExtensionAllowed(row, directory)) return false;
+                if (directory && !only.OffersFolders && (!only.NestsFolders || !HasPassingAncestor(row))) return false;
+                if (only.PathFolders != null && !FolderHas(_parent[row])) return false;
+                if (createdAfter is { } afterCreated && (CreatedOf(row) is not { } createdTime || createdTime < afterCreated)) return false;
+                if (createdBefore is { } beforeCreated && (CreatedOf(row) is not { } createdLimit || createdLimit >= beforeCreated)) return false;
+                if (modifiedAfter is { } afterModified && ModifiedOf(row) < afterModified) return false;
+                if (modifiedBefore is { } beforeModified && ModifiedOf(row) >= beforeModified) return false;
+                if (only.Size is { } size && !directory)
+                {
+                    var sizeMb = _size[row] / (1024.0 * 1024.0);
+                    if (size.MinMb.HasValue && sizeMb < size.MinMb.Value || size.MaxMb.HasValue && sizeMb > size.MaxMb.Value) return false;
+                }
+                return true;
+            }
+
+            bool ExtensionAllowed(uint row, bool directory)
+            {
+                var only = filterOnly!;
+                return only.AllowedExtensions.Count == 0 || only.OffersFolders || directory && only.IncludeContents ||
+                    only.AllowedExtensions.Contains(Path.GetExtension(NameOf(row)));
+            }
+
+            bool HasPassingAncestor(uint row)
+            {
+                for (var at = _parent[row]; at != NoRow && at != _root && at < _count; at = _parent[at])
+                {
+                    if (Has(passKnown!, (int)at))
+                    {
+                        if (Has(passValue!, (int)at)) return true;
+                        continue;
+                    }
+                    var passes = IsAlive(at) && catalogRows!.Matches(this, at, rows, catalogNames) &&
+                        (filterOnly!.PathFolders == null || FolderHas(at)) && ExtensionAllowed(at, true);
+                    passKnown![at >> 6] |= 1UL << (int)(at & 63);
+                    if (passes)
+                    {
+                        passValue![at >> 6] |= 1UL << (int)(at & 63);
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            bool FolderHas(uint folder)
+            {
+                folderChain.Clear();
+                bool has;
+                var at = folder;
+                while (true)
+                {
+                    if (at == _root || at == NoRow || at >= _count) { has = rootHas; break; }
+                    if (Has(hasKnown!, (int)at)) { has = Has(hasValue!, (int)at); break; }
+                    folderChain.Add(at);
+                    at = _parent[at];
+                }
+                for (var i = folderChain.Count - 1; i >= 0; i--)
+                {
+                    var member = folderChain[i];
+                    if (!has && filterOnly!.PathFolders!.Contains(NameOf(member))) has = true;
+                    hasKnown![member >> 6] |= 1UL << (int)(member & 63);
+                    if (has) hasValue![member >> 6] |= 1UL << (int)(member & 63);
+                }
+                return has;
+            }
+
+            bool UnderViewScope(uint row)
+            {
+                if (viewScopeRow == NoRow) return false;
+                for (var at = _parent[row]; at != NoRow && at < _count; at = _parent[at])
+                {
+                    if (at == viewScopeRow) return true;
+                    if (at == _root) return false;
+                }
+                return false;
+            }
+
             double OwnWeight(int token, int nameId)
             {
                 if (Has(partial[token], nameId))
@@ -360,8 +584,7 @@ public sealed partial class FileIndex
                 while (true)
                 {
                     if (at == NoRow || at == _root || at >= stateLength) { hot = false; break; }
-                    var state = folderState![at];
-                    if ((state & 1) != 0) { hot = (state & 2) != 0; break; }
+                    if (Has(known, (int)at)) { hot = Has(hotFolders, (int)at); break; }
                     chain.Add(at);
                     at = _parent[at];
                 }
@@ -369,7 +592,8 @@ public sealed partial class FileIndex
                 {
                     var member = chain[i];
                     if (Has(relevant, _name[member])) hot = true;
-                    folderState![member] = (byte)(hot ? 3 : 1);
+                    known[member >> 6] |= 1UL << (int)(member & 63);
+                    if (hot) hotFolders[member >> 6] |= 1UL << (int)(member & 63);
                 }
                 return hot;
             }
@@ -540,21 +764,22 @@ public sealed partial class FileIndex
 
             ulong[] AnyPartial(IEnumerable<string> values)
             {
-                var set = new ulong[words];
+                var set = scratch.Rent(words);
                 foreach (var value in values)
-                    if (value.Length > 0) Or(set, Find(value, false));
+                    if (value.Length > 0) OrFound(set, value, false);
                 return set;
             }
 
             ulong[] AllWhole(IEnumerable<string[]> groups)
             {
-                var set = new ulong[words];
+                var set = scratch.Rent(words);
                 foreach (var parts in groups)
                 {
                     if (parts.Length == 0) continue;
-                    var all = (ulong[])Find(parts[0], true).Clone();
-                    for (var p = 1; p < parts.Length; p++) And(all, Find(parts[p], true));
+                    var all = Find(parts[0], true);
+                    for (var p = 1; p < parts.Length; p++) AndFound(all, parts[p], true);
                     Or(set, all);
+                    scratch.Release(all);
                 }
                 return set;
             }
@@ -563,9 +788,23 @@ public sealed partial class FileIndex
             {
                 var parts = normalized.Split(' ', StringSplitOptions.RemoveEmptyEntries);
                 if (parts.Length == 0) return [];
-                var all = (ulong[])Find(parts[0], false).Clone();
-                for (var p = 1; p < parts.Length; p++) And(all, Find(parts[p], false));
+                var all = Find(parts[0], false);
+                for (var p = 1; p < parts.Length; p++) AndFound(all, parts[p], false);
                 return all;
+            }
+
+            void OrFound(ulong[] target, string value, bool wholeWord)
+            {
+                var found = Find(value, wholeWord);
+                Or(target, found);
+                scratch.Release(found);
+            }
+
+            void AndFound(ulong[] target, string value, bool wholeWord)
+            {
+                var found = Find(value, wholeWord);
+                And(target, found);
+                scratch.Release(found);
             }
 
             double NameCeiling(int id)
@@ -579,27 +818,35 @@ public sealed partial class FileIndex
                 return terms + context;
             }
 
-            ulong[] Find(string value, bool wholeWord) => _names.Find(Encoding.UTF8.GetBytes(value.ToUpperInvariant()),
-                Encoding.UTF8.GetBytes(IndexNames.Plain(value)), wholeWord, cancellationToken);
+            ulong[] Find(string value, bool wholeWord)
+            {
+                var found = scratch.Rent(words);
+                _names.Find(Encoding.UTF8.GetBytes(value.ToUpperInvariant()), Encoding.UTF8.GetBytes(IndexNames.Plain(value)),
+                    wholeWord, found, cancellationToken);
+                return found;
+            }
         }
         finally
         {
-            if (folderState != null) ArrayPool<byte>.Shared.Return(folderState);
+            catalogNames?.Dispose();
             _lock.ExitReadLock();
         }
     }
 
     private (ulong[][] Partial, ulong[][] Exact) FindAiTokens((string Token, double Weight, bool UseFuzzy)[] tokens,
-        CancellationToken cancellationToken)
+        BitsetScratch scratch, CancellationToken cancellationToken)
     {
+        var words = (_names.Count + 63) >> 6;
         var partial = new ulong[tokens.Length][];
         var exact = new ulong[tokens.Length][];
         for (var i = 0; i < tokens.Length; i++)
         {
             var upper = Encoding.UTF8.GetBytes(tokens[i].Token.ToUpperInvariant());
             var plain = Encoding.UTF8.GetBytes(IndexNames.Plain(tokens[i].Token));
-            partial[i] = _names.Find(upper, plain, false, cancellationToken);
-            exact[i] = _names.Find(upper, plain, true, cancellationToken);
+            partial[i] = scratch.Rent(words);
+            _names.Find(upper, plain, false, partial[i], cancellationToken);
+            exact[i] = scratch.Rent(words);
+            _names.Find(upper, plain, true, exact[i], cancellationToken);
         }
         return (partial, exact);
     }

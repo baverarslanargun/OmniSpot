@@ -103,9 +103,9 @@ Doğal dil sorgusunun tamamen fallback'e düşmeden intent sonucuyla devam etti�
 
 ## Senaryo 6 — AI klasör ve uzantı filtresinin yerel maliyeti
 
-`baver.tr klasörü içindeki resimler` gibi yalnız filtre üreten bir AI sorgusunda, FileIndex klasör segmenti ve uzantı koşullarını dosya nesnesi ve tam yol oluşturmadan önce uygular. Puanlama, sıralama ve sonuç limiti mevcut arama aşamasında uygulanmaya devam eder. Klasörler yalnız atası da filtreyi geçtiğinde sonuç olur; bu karar alt ağaç okunmadan verilir.
+`baver.tr klasörü içindeki resimler` ya da `bu yıl değiştirdiklerim` gibi yalnız filtre üreten bir AI sorgusunda, MFT indeksi tarih, boyut, klasör segmenti ve uzantı koşullarını, puanlamayı ve sıralamayı indeks satırları üzerinde yapar; nesne ve tam yol yalnız ilk sonuç penceresi için oluşturulur. Klasörler yalnız atası da filtreyi geçtiğinde sonuç olur; bu karar alt ağaç okunmadan verilir. Başka durum okuyucusunda aynı sonucu veren katalog yolu çalışır.
 
-Anahtar kelimeli AI sorgusu MFT indeksinde aday bulma, klasör içeriği genişletme ve puanlamayı indeks satırları üzerinde yapar; nesne ve tam yol yalnız ilk sonuç penceresi için oluşturulur. Sonuçlar ve puanlar genel arama yoluyla aynıdır. Görünüm filtresi, klasör kapsamı veya alaka dışı bir sıralama seçildiğinde genel yol çalışır.
+Anahtar kelimeli AI sorgusu MFT indeksinde aday bulma, klasör içeriği genişletme ve puanlamayı indeks satırları üzerinde yapar; nesne ve tam yol yalnız ilk sonuç penceresi için oluşturulur. Sonuçlar ve puanlar genel arama yoluyla aynıdır. Görünüm filtresi, klasör kapsamı ve alaka dışı sıralama da aynı satır yolunda uygulanır.
 
 1. Tanılama günlüğünü ve sayaç kaydını başlatın; sorguyu AI modunda yazın.
 2. Sonuçları, alt klasörlerin kapsamını ve seçili sıralamayı gözden geçirin. Aynı adı taşıyan farklı klasörler ve büyük/küçük harfli uzantılar için de deneyin.
