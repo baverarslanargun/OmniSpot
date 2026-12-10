@@ -1,4 +1,5 @@
 using System.IO;
+using System.Reflection;
 using SmartFileLauncher.Core.Application.Connectivity;
 using SmartFileLauncher.Core.Application.Files;
 using SmartFileLauncher.Core.Application.Indexing;
@@ -29,6 +30,8 @@ public sealed class ApplicationCompositionRoot : IDisposable
     private readonly IConnectivityMonitor _connectivity;
     private readonly IFileOperationService _fileOperations;
     private readonly LocalOpenHistory? _openHistory;
+    private readonly SearchEvaluationLog? _evaluationLog;
+    private volatile AppSettings _activeSettings;
     private readonly IApplicationShellService _shell;
     private readonly MainWindowViewModel _mainWindowViewModel;
     private readonly ApplicationStartupOptions _startupOptions;
@@ -72,6 +75,7 @@ public sealed class ApplicationCompositionRoot : IDisposable
         _settings = _startupOptions.Profile == MeasurementProfile.ProductionCopy
             ? settingsStore.LoadStrict()
             : settingsStore.Load();
+        _activeSettings = _settings;
         var tokenizer = new BasicTokenizer();
         var searchStateLayout = _measurementRun == null || _settings.CompactSearchStateEnabled
             ? SearchStateLayout.Compact
@@ -136,11 +140,23 @@ public sealed class ApplicationCompositionRoot : IDisposable
             tokenizer,
             scoring);
         var aiCredentials = _measurementRun == null ? AiCredentials.Load(_log.Write) : null;
+        _evaluationLog = _measurementRun == null
+            ? new SearchEvaluationLog(
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "OmniSpot", "evaluation", "searches.jsonl"),
+                () => _activeSettings.SearchEvaluationLogEnabled,
+                Assembly.GetEntryAssembly()?.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?
+                    .InformationalVersion ?? "",
+                IntentParser.PromptVersion,
+                _log.Write)
+            : null;
+        var evaluationLog = _evaluationLog;
         var intentParser = new IntentParser(_log.Write,
             intentApiKey: aiCredentials?.IntentApiKey,
-            keywordApiKey: aiCredentials?.KeywordApiKey);
+            keywordApiKey: aiCredentials?.KeywordApiKey,
+            responseObserver: evaluationLog == null ? null : evaluationLog.ObserveResponse);
 
-        _search = new SearchApplicationService(
+        ISearchApplicationService search = new SearchApplicationService(
             standardSearch.Search,
             advancedSearch.Search,
             intentParser.ParseWithGroqEffortAsync,
@@ -149,6 +165,7 @@ public sealed class ApplicationCompositionRoot : IDisposable
             standardSearch.CountMatches,
             literalRanking: _openHistory == null ? null : () => _openHistory.Snapshot,
             standardSuggestion: standardSearch.SuggestQuery);
+        _search = evaluationLog == null ? search : evaluationLog.Wrap(search);
         _searchDiagnostics = new SearchDiagnosticsService(
             tokenizer,
             _indexLifecycle.CreateSearchState);
@@ -163,7 +180,13 @@ public sealed class ApplicationCompositionRoot : IDisposable
             () => _indexLifecycle.ReconciliationStatus,
             _indexLifecycle.EnsureSyncedAsync);
         _connectivity = new ConnectivityMonitor();
-        var fileOperations = new FileOperationService(_indexLifecycle, _openHistory == null ? null : _openHistory.RecordOpened);
+        var openHistory = _openHistory;
+        var fileOperations = new FileOperationService(_indexLifecycle,
+            openHistory == null && evaluationLog == null ? null : opened =>
+            {
+                openHistory?.RecordOpened(opened);
+                evaluationLog?.RecordOpened(opened);
+            });
         _fileOperations = _measurementRun == null
             ? fileOperations
             : _startupOptions.Profile == MeasurementProfile.ProductionCopy
@@ -186,7 +209,9 @@ public sealed class ApplicationCompositionRoot : IDisposable
         }
 
         _windowCreated = true;
-        return new MainWindow(
+        var openHistory = _openHistory;
+        var evaluationLog = _evaluationLog;
+        var window = new MainWindow(
             _mainWindowViewModel,
             _settings,
             _settingsApplication,
@@ -203,7 +228,11 @@ public sealed class ApplicationCompositionRoot : IDisposable
             _log,
             _startupOptions,
             _measurementRun,
-            recordFolderOpened: _openHistory == null ? null : _openHistory.RecordOpened,
+            recordFolderOpened: openHistory == null && evaluationLog == null ? null : opened =>
+            {
+                openHistory?.RecordOpened(opened);
+                evaluationLog?.RecordFolderOpened(opened);
+            },
             startMenuShell: new WindowsStartMenuShell(),
             folderSortsPath: _measurementRun == null
                 ? Path.Combine(
@@ -211,6 +240,8 @@ public sealed class ApplicationCompositionRoot : IDisposable
                     "OmniSpot",
                     "folder-views.json")
                 : null);
+        window.SettingsApplied += (_, settings) => _activeSettings = settings;
+        return window;
     }
 
     public void Dispose()

@@ -362,12 +362,15 @@ public partial class MainWindow : Window {
         }
     }
     
+    internal event EventHandler<AppSettings>? SettingsApplied;
+
     private void OnSettingsChanged(object? sender, AppSettings newSettings) {
         _appSettings = newSettings;
         UiAnimationSettings.Current.Apply(newSettings.AnimationsEnabled);
         LoadAiEffortSelection();
         ApplyThumbnailSettings();
         ApplyPinnedApplications();
+        SettingsApplied?.Invoke(this, newSettings);
         Log("⚙️ Ayarlar güncellendi");
     }
 

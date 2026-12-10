@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Http;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -44,6 +45,10 @@ public partial class IntentParser
     private readonly string _keywordReasoningEffort;
     private readonly bool _intentConfigured;
     private readonly bool _keywordConfigured;
+    private readonly Action<ProviderResponse>? _responseObserver;
+
+    public static string PromptVersion { get; } = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+        IntentSystemPrompt + "\n" + CompoundIntentPrompt + "\n" + KeywordSystemPrompt)))[..12].ToLowerInvariant();
 
     private static readonly Dictionary<string, string[]> FileTypePatterns = new()
     {
@@ -105,9 +110,11 @@ public partial class IntentParser
         string model = DefaultIntentModel,
         string? keywordModel = DefaultKeywordModel,
         string? intentApiKey = null,
-        string? keywordApiKey = null)
+        string? keywordApiKey = null,
+        Action<ProviderResponse>? responseObserver = null)
     {
         _logger = logger;
+        _responseObserver = responseObserver;
         _nowProvider = () => DateTimeOffset.Now;
         _timeZone = TimeZoneInfo.Local;
         _intentModel = NormalizeModel(model);
@@ -147,8 +154,10 @@ public partial class IntentParser
         string? keywordReasoningEffort = DefaultKeywordReasoningEffort,
         string model = DefaultIntentModel,
         string? keywordModel = DefaultKeywordModel,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        Action<ProviderResponse>? responseObserver = null)
     {
+        _responseObserver = responseObserver;
         _intentHttpClient = intentHttpClient ?? throw new ArgumentNullException(nameof(intentHttpClient));
         _keywordHttpClient = keywordHttpClient ?? throw new ArgumentNullException(nameof(keywordHttpClient));
         _retryState = new(timeProvider ?? TimeProvider.System);
@@ -543,6 +552,7 @@ public partial class IntentParser
                     throw new InvalidDataException($"{operation} API yanıtı boş");
                 }
 
+                _responseObserver?.Invoke(new ProviderResponse(operation, model, content));
                 return content;
             }
 

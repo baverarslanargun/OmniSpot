@@ -72,6 +72,7 @@ public partial class SettingsWindow : Window
         GridViewDefaultCheckbox.IsChecked = _settings.GridViewEnabled;
         AnimationsCheckbox.IsChecked = _settings.AnimationsEnabled;
         CompactCatalogCheckbox.IsChecked = _settings.CompactSearchStateEnabled;
+        SearchEvaluationLogCheckbox.IsChecked = _settings.SearchEvaluationLogEnabled;
         InitializeIndexingSettings();
         
         IndexStatusText.Text = "İndeks bilgisi yükleniyor…";
@@ -353,6 +354,7 @@ public partial class SettingsWindow : Window
         _settings.GridViewEnabled = GridViewDefaultCheckbox.IsChecked ?? false;
         _settings.AnimationsEnabled = AnimationsCheckbox.IsChecked ?? true;
         _settings.CompactSearchStateEnabled = CompactCatalogCheckbox.IsChecked ?? true;
+        _settings.SearchEvaluationLogEnabled = SearchEvaluationLogCheckbox.IsChecked ?? false;
 
         try
         {

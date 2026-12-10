@@ -932,6 +932,18 @@
                                 </StackPanel>
                             </StackPanel>
                         </Border>
+                        <Border BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Margin="0,16,0,0" Padding="0,16,0,0">
+                            <Grid>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="AI arama kaydı" Style="{StaticResource RowLabel}" FontSize="14"/>
+                                    <TextBlock Text="AI aramalarını, modelin yanıtlarını ve açtığınız sonucu yalnız bu bilgisayarda kaydeder. Arama kalitesini ölçmek içindir."
+                                               Style="{StaticResource Hint}" TextWrapping="Wrap"/>
+                                </StackPanel>
+                                <CheckBox Grid.Column="1" x:Name="SearchEvaluationLogCheckbox" Style="{StaticResource Switch}" Margin="16,0,0,0"
+                                          AutomationProperties.Name="AI arama kaydı"/>
+                            </Grid>
+                        </Border>
                         <Border x:Name="AiKeysRestartNotice" Style="{StaticResource Inset}" Visibility="Collapsed" Margin="0,16,0,0">
                             <Grid>
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
