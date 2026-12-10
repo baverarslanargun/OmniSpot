@@ -23,8 +23,15 @@ public class SearchResultViewModel : INotifyPropertyChanged
             if (_highlightQuery == value) return;
             _highlightQuery = value;
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HighlightQuery)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(NameHighlightQuery)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PathHighlightQuery)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CardLocation)));
         }
     }
+
+    public string? PathHighlightQuery => HighlightQuery?.Contains('\\') == true ? HighlightQuery : null;
+    public string? NameHighlightQuery => PathHighlightQuery is null ? HighlightQuery : null;
+    public string? CardLocation => PathHighlightQuery is null ? Location : FullPath;
 
     private static MediaBrush GetFrozenBrush(byte r, byte g, byte b)
     {
@@ -87,6 +94,8 @@ public class SearchResultViewModel : INotifyPropertyChanged
             if (_location == value) return;
             _location = value;
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Location)));
+            if (PathHighlightQuery is null)
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CardLocation)));
         }
     }
 

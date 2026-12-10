@@ -1,9 +1,11 @@
 using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Threading;
 using SmartFileLauncher.Core.Models;
+using SmartFileLauncher.UI.Services;
 using SmartFileLauncher.UI.Views;
 using Xunit;
 
@@ -11,6 +13,34 @@ namespace SmartFileLauncher.UI.Tests.Views;
 
 public sealed partial class MainWindowSearchRefreshTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task SearchResultTemplatesKeepThePathMatchVisible(bool gridView) => RunSta(async () =>
+    {
+        const string query = @"Test\ilk-onedrive";
+        using var fixture = new Fixture(gridView: gridView) { StandardPrefix = "OneDrive-Masaüstü-Arşiv" };
+        await fixture.Search(query, naturalLanguage: false);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        var host = Assert.IsAssignableFrom<FrameworkElement>(
+            fixture.Window.FindName(gridView ? "ResultsGridScroll" : "ResultsList"));
+        Layout(host);
+        var location = Assert.Single(Descendants(host).OfType<TextBlock>(),
+            text => PathHighlightTrimming.GetQuery(text) == query);
+        var match = Assert.Single(location.Inlines.OfType<Run>(), run => run.FontWeight == FontWeights.Bold);
+
+        Assert.Equal(@"Test\ilk-OneDrive", match.Text);
+        var end = match.ContentEnd.GetCharacterRect(LogicalDirection.Backward);
+        Assert.False(end.IsEmpty);
+        Assert.InRange(end.Bottom, 0, location.ActualHeight + 0.5);
+        if (gridView)
+        {
+            var icon = Assert.Single(Descendants(host).OfType<Border>(), border => border.Name == "CardIcon");
+            Assert.Equal(56d, Assert.IsType<ContentPresenter>(icon.Child).Width);
+            Assert.Equal(TextTrimming.None, location.TextTrimming);
+        }
+    });
+
     [Fact]
     public Task GridCardsShowTheFolderOnlyWhenTheNameIsSharedAndAlwaysOfferTheFullPath() => RunSta(async () =>
     {

@@ -96,7 +96,7 @@ public static class FileNameTrimming
     internal static double LayoutHeight(TextBlock block, string text) =>
         block.ActualWidth <= 0 ? 0 : Format(block, text, block.ActualWidth).Height;
 
-    private static FormattedText Format(TextBlock block, string text, double? width)
+    internal static FormattedText Format(TextBlock block, string text, double? width)
     {
         var formatted = new FormattedText(text, CultureInfo.CurrentUICulture, block.FlowDirection,
             new Typeface(block.FontFamily, block.FontStyle, block.FontWeight, block.FontStretch),
