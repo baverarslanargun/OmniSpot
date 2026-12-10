@@ -108,6 +108,11 @@ public class AdvancedSearchEngine
         }
         if ((query.FilterOnlyMode || !hasEvidence) && state is IQueryCatalogSnapshot catalog)
         {
+            if (state is FileIndexReader filterReader &&
+                TrySearchFilterRows(filterReader, query, searchTerms, requiredFolders, maxResults, view, cancellationToken) is { } filtered)
+            {
+                return filtered;
+            }
             return SearchFilterOnly(query, searchTerms, catalog, requiredFolders, maxResults, view, cancellationToken);
         }
 
@@ -833,7 +838,7 @@ public class AdvancedSearchEngine
         ResultView view,
         CancellationToken cancellationToken)
     {
-        if (query.OriginalText == null || !view.Sort.IsRelevance || view.Filter.IsActive || view.Scope != null) return null;
+        if (query.OriginalText == null) return null;
         var tokens = CollectTokens(query, searchTerms, cancellationToken);
         if (tokens.Length > 64) return null;
         var scoring = CreateScoringContext(query, searchTerms);
@@ -865,27 +870,102 @@ public class AdvancedSearchEngine
             ContextTokens = scoring.ContextTokenWeights.ToArray(),
             Normalize = NormalizeForComparison,
             Tokenize = _tokenizer.Tokenize,
-            ConfirmedFolders = namedFolders.Select(result => result.FullPath).ToHashSet(StringComparer.OrdinalIgnoreCase)
+            ConfirmedFolders = namedFolders.Select(result => result.FullPath).ToHashSet(StringComparer.OrdinalIgnoreCase),
+            ViewFilter = view.Filter.IsActive ? view.Filter : null,
+            ViewScope = view.Scope,
+            Now = DateTime.Now
         };
         var volumes = reader.Volumes;
-        var matches = new AiTokenMatches[volumes.Count];
-        var found = 0UL;
-        for (var i = 0; i < volumes.Count; i++)
+        var matches = new AiTokenMatches?[volumes.Count];
+        var results = new AiRowResults(maxResults, view.Sort);
+        try
         {
-            matches[i] = volumes[i].Index.MatchAiTokens(plan, volumes[i].Scope, cancellationToken);
-            found |= matches[i].Found;
+            var found = 0UL;
+            for (var i = 0; i < volumes.Count; i++)
+            {
+                matches[i] = volumes[i].Index.MatchAiTokens(plan, volumes[i].Scope, cancellationToken);
+                found |= matches[i]!.Found;
+            }
+            var fuzzy = 0UL;
+            for (var i = 0; i < tokens.Length; i++)
+                if (tokens[i].UseFuzzy && tokens[i].Token.Length >= 4 && (found & 1UL << i) == 0) fuzzy |= 1UL << i;
+            for (var i = 0; i < volumes.Count; i++)
+            {
+                volumes[i].Index.ScoreAiRows(plan, volumes[i].Scope, matches[i]!, fuzzy, results, cancellationToken);
+                matches[i]!.Dispose();
+                matches[i] = null;
+            }
         }
-        var fuzzy = 0UL;
-        for (var i = 0; i < tokens.Length; i++)
-            if (tokens[i].UseFuzzy && tokens[i].Token.Length >= 4 && (found & 1UL << i) == 0) fuzzy |= 1UL << i;
-        var results = new AiRowResults(maxResults);
-        for (var i = 0; i < volumes.Count; i++)
-            volumes[i].Index.ScoreAiRows(plan, volumes[i].Scope, matches[i], fuzzy, results, cancellationToken);
+        finally
+        {
+            foreach (var match in matches) match?.Dispose();
+        }
         foreach (var named in namedFolders)
         {
             cancellationToken.ThrowIfCancellationRequested();
             results.Offer(named);
         }
+        return results.ToArray();
+    }
+
+    private IReadOnlyList<SearchResult>? TrySearchFilterRows(
+        FileIndexReader reader,
+        StructuredQuery query,
+        IReadOnlyList<SearchTerm> searchTerms,
+        HashSet<string>? expandedFolderNames,
+        int maxResults,
+        ResultView view,
+        CancellationToken cancellationToken)
+    {
+        var scoring = CreateScoringContext(query, searchTerms);
+        if (scoring.FolderHints.Any(hint => hint.Lowered.Length == 0) || expandedFolderNames?.Contains("") == true) return null;
+        var filter = CreateInitialCatalogFilter(query);
+        var allowedExtensions = CreateFilterOnlyAllowedExtensions(query, cancellationToken);
+        var userWantsFolders = query.TargetType is { HasStrongPreference: true, PrefersFolder: true };
+        filter = filter with
+        {
+            PathSegments = expandedFolderNames,
+            AllowedExtensions = !userWantsFolders && allowedExtensions.Count > 0 ? allowedExtensions : null,
+            IncludeDirectoriesWithoutExtension = query.IncludeFolderContents
+        };
+        if (filter.PathSegments is { Count: 0 }) return [];
+        var plan = new AiRowQuery
+        {
+            Tokens = [],
+            TokenFilter = filter,
+            Metadata = filter,
+            IncludeContents = false,
+            FolderHints = null,
+            RequiredFolders = null,
+            RequiredName = query.RequiredName,
+            HintScores = scoring.FolderHints,
+            FolderContext = scoring.FolderContext,
+            FolderBonus = query.TargetType is { PrefersFolder: true } folder ? 150 * folder.Folder : null,
+            FileBonus = query.TargetType is { PrefersFile: true } file ? 100 * file.File : null,
+            SoftExtensions = query.SoftExtensions.Select(extension => extension.TrimStart('.')).ToArray(),
+            NameTerms = scoring.ExactAndPhraseTerms,
+            ContextTokens = scoring.ContextTokenWeights.ToArray(),
+            Normalize = NormalizeForComparison,
+            Tokenize = _tokenizer.Tokenize,
+            ConfirmedFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+            ViewFilter = view.Filter.IsActive ? view.Filter : null,
+            ViewScope = view.Scope,
+            Now = DateTime.Now,
+            FilterOnly = new AiFilterOnly
+            {
+                Catalog = filter,
+                PathFolders = expandedFolderNames,
+                AllowedExtensions = allowedExtensions,
+                OffersFolders = userWantsFolders,
+                NestsFolders = query.IncludeFolderContents && !userWantsFolders && filter.IncludeDirectories && allowedExtensions.Count == 0,
+                IncludeContents = query.IncludeFolderContents,
+                Dates = query.DateFilter,
+                Size = query.SizeFilter
+            }
+        };
+        var results = new AiRowResults(maxResults, view.Sort);
+        foreach (var (index, scope) in reader.Volumes)
+            index.ScoreAiRows(plan, scope, null, 0, results, cancellationToken);
         return results.ToArray();
     }
 

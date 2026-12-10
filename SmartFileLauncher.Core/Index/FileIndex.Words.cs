@@ -228,41 +228,53 @@ public sealed partial class FileIndex
             if (generation >= 0 && generation != _generation) return (NoRow, generation);
             names?.Prepare(_names, cancellationToken);
             var rows = ResolveScope(scope);
-            var hasCreatedAfter = filter.CreatedAfter is not null;
-            var hasCreatedBefore = filter.CreatedBeforeExclusive is not null;
-            var hasModifiedAfter = filter.ModifiedAfter is not null;
-            var hasModifiedBefore = filter.ModifiedBeforeExclusive is not null;
-            var createdAfter = new LocalTimeBound(filter.CreatedAfter ?? default);
-            var createdBefore = new LocalTimeBound(filter.CreatedBeforeExclusive ?? default);
-            var modifiedAfter = new LocalTimeBound(filter.ModifiedAfter ?? default);
-            var modifiedBefore = new LocalTimeBound(filter.ModifiedBeforeExclusive ?? default);
-            var dates = hasCreatedAfter || hasCreatedBefore || hasModifiedAfter || hasModifiedBefore;
-            var undated = filter with { CreatedAfter = null, CreatedBeforeExclusive = null, ModifiedAfter = null, ModifiedBeforeExclusive = null };
+            var rowFilter = new CatalogRowFilter(filter);
             var end = (uint)Math.Min(_count, (long)start + ItemBlock);
             for (var row = start; row < end; row++)
             {
                 if ((row & 4095) == 0) cancellationToken.ThrowIfCancellationRequested();
                 if (row == _root || !IsAlive(row)) continue;
-                var directory = IsDirectory(row);
-                if (dates && (!directory || filter.FilterDirectoryDates))
-                {
-                    if (hasCreatedAfter || hasCreatedBefore)
-                    {
-                        var created = _created[row];
-                        if (created == 0 || hasCreatedAfter && createdAfter.IsBefore(created) ||
-                            hasCreatedBefore && !createdBefore.IsBefore(created)) continue;
-                    }
-                    var modified = _modified[row];
-                    if (hasModifiedAfter && modifiedAfter.IsBefore(modified) ||
-                        hasModifiedBefore && !modifiedBefore.IsBefore(modified)) continue;
-                }
-                if (!undated.Matches(directory, directory ? null : _size[row], null, null) || !InScope(row, rows)) continue;
-                if (names is not null && !names.Matches(this, row, directory)) continue;
+                if (!rowFilter.Matches(this, row, rows, names)) continue;
                 block.Add(ToItem(row));
             }
             return (end >= _count ? NoRow : end, _generation);
         }
         finally { _lock.ExitReadLock(); }
+    }
+
+    private sealed class CatalogRowFilter(QueryCatalogFilter filter)
+    {
+        private readonly bool _hasCreatedAfter = filter.CreatedAfter is not null;
+        private readonly bool _hasCreatedBefore = filter.CreatedBeforeExclusive is not null;
+        private readonly bool _hasModifiedAfter = filter.ModifiedAfter is not null;
+        private readonly bool _hasModifiedBefore = filter.ModifiedBeforeExclusive is not null;
+        private readonly LocalTimeBound _createdAfter = new(filter.CreatedAfter ?? default);
+        private readonly LocalTimeBound _createdBefore = new(filter.CreatedBeforeExclusive ?? default);
+        private readonly LocalTimeBound _modifiedAfter = new(filter.ModifiedAfter ?? default);
+        private readonly LocalTimeBound _modifiedBefore = new(filter.ModifiedBeforeExclusive ?? default);
+        private readonly bool _filterDirectoryDates = filter.FilterDirectoryDates;
+        private readonly QueryCatalogFilter _undated =
+            filter with { CreatedAfter = null, CreatedBeforeExclusive = null, ModifiedAfter = null, ModifiedBeforeExclusive = null };
+
+        internal bool Matches(FileIndex index, uint row, HashSet<uint>? scope, CatalogNameFilter? names)
+        {
+            var directory = index.IsDirectory(row);
+            if ((_hasCreatedAfter || _hasCreatedBefore || _hasModifiedAfter || _hasModifiedBefore) &&
+                (!directory || _filterDirectoryDates))
+            {
+                if (_hasCreatedAfter || _hasCreatedBefore)
+                {
+                    var created = index._created[row];
+                    if (created == 0 || _hasCreatedAfter && _createdAfter.IsBefore(created) ||
+                        _hasCreatedBefore && !_createdBefore.IsBefore(created)) return false;
+                }
+                var modified = index._modified[row];
+                if (_hasModifiedAfter && _modifiedAfter.IsBefore(modified) ||
+                    _hasModifiedBefore && !_modifiedBefore.IsBefore(modified)) return false;
+            }
+            if (!_undated.Matches(directory, directory ? null : index._size[row], null, null) || !index.InScope(row, scope)) return false;
+            return names is null || names.Matches(index, row, directory);
+        }
     }
 
     private readonly struct LocalTimeBound

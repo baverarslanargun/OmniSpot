@@ -106,7 +106,7 @@ Normal `ApplicationCompositionRoot`, ölçüm profili seçilmediğinde `EnableLi
 ### AdvancedSearchEngine.cs (Gelişmiş Arama)
 *   **İşlev:** Yapılandırılmış sorguları (StructuredQuery) işler.
 *   **Özellikler:** Filtreleme (Tür, Tarih, Boyut), Filter-Only Mode, AI Entegrasyonu.
-*   **Algoritma:** Aday bulma -> filtreleme -> puanlama -> ilk N. MFT indeksinde (`FileIndexReader`) anahtar kelimeli sorgular aday bulma, klasör genişletme ve puanlamayı `FileIndex` satırları ve ad bit kümeleri üzerinde yapar; yalnız ilk N sonuç için ad ve tam yol üretilir. Alaka dışı sıralama, etkin görünüm filtresi, klasör kapsamı veya başka durum okuyucusunda aynı sonucu veren genel yol çalışır.
+*   **Algoritma:** Aday bulma -> filtreleme -> puanlama -> ilk N. MFT indeksinde (`FileIndexReader`) anahtar kelimeli sorgular aday bulma, klasör genişletme ve puanlamayı `FileIndex` satırları ve ad bit kümeleri üzerinde yapar; yalnız ilk N sonuç için ad ve tam yol üretilir. Görünüm filtresi, klasör kapsamı ve alaka dışı sıralama da satırlar üzerinde uygulanır; sıralamada tam yol yalnız eşitlik kırmak gerektiğinde üretilir. Ad bit kümeleri ve satır durumu tur boyunca `ArrayPool` üzerinden alınıp tur sonunda geri verilir. Yalnız filtre içeren sorgular da aynı satır taramasında, katalog yolunun satır koşulunu (`CatalogRowFilter`) paylaşarak puanlanır. Başka durum okuyucusunda aynı sonucu veren genel yol çalışır.
 
 ### BasicTokenizer.cs
 *   **İşlev:** Metni anlamlı parçalara (token) böler.
